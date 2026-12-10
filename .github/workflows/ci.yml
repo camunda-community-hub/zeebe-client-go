@@ -36,7 +36,7 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           # pinned: a new release can add default checks; bump deliberately
-          version: v2.15.0
+          version: v2.16.0
           working-directory: .
   go-apidiff:
     if: github.event_name == 'pull_request'
