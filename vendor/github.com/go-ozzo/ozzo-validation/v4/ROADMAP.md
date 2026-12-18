@@ -1,12 +1,15 @@
 # Roadmap
 
-## Current: v4.5.0
+## Current: v4.7.0
 
-Restores the v4.3.0 empty-value semantics with explicit opt-ins, adds error introspection (`errors.Is`, `Flatten`)
-and a build tag without `text/template`, and requires Go 1.21. See [CHANGELOG.md](CHANGELOG.md).
+Adds `is.MIMEType`, a validator for MIME media types (Content-Type form, optional parameters). See
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Done
 
+- [x] `is.MIMEType` — MIME media types ([#169](https://github.com/go-ozzo/ozzo-validation/issues/169), v4.7.0)
+- [x] `is.EnvVar` — POSIX environment variable names ([#186](https://github.com/go-ozzo/ozzo-validation/issues/186), v4.6.0)
+- [x] Faster `Indirect`: `driver.Valuer` checked with a type assertion (v4.6.0)
 - [x] Performance optimization: struct field offset cache (v4.4.1)
 - [x] Numeric `is.Latitude` / `is.Longitude` ([#185](https://github.com/go-ozzo/ozzo-validation/issues/185), v4.5.0)
 - [x] Missing ISO 4217 currency codes VES/VED ([#206](https://github.com/go-ozzo/ozzo-validation/issues/206), v4.5.0)
@@ -21,7 +24,6 @@ a field map. Multi-error semantics are a v5 question.
 
 ## Medium Term
 
-- [ ] `AsRule` — reuse struct validations as rules ([#167](https://github.com/go-ozzo/ozzo-validation/issues/167))
 - [ ] Performance benchmarks in README
 
 ## Long Term

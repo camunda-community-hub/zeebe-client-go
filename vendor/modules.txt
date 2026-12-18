@@ -68,7 +68,7 @@ github.com/go-logr/stdr
 ## explicit; go 1.12
 github.com/go-ole/go-ole
 github.com/go-ole/go-ole/oleutil
-# github.com/go-ozzo/ozzo-validation/v4 v4.5.0
+# github.com/go-ozzo/ozzo-validation/v4 v4.7.0
 ## explicit; go 1.21
 github.com/go-ozzo/ozzo-validation/v4
 github.com/go-ozzo/ozzo-validation/v4/is

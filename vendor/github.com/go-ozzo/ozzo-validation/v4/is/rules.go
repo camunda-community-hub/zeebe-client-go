@@ -6,8 +6,11 @@
 package is
 
 import (
+	"mime"
+	"net/url"
 	"regexp"
-
+	"strconv"
+	"strings"
 	"unicode"
 
 	"github.com/asaskevich/govalidator"
@@ -129,6 +132,10 @@ var (
 	ErrSemver = validation.NewError("validation_is_semver", "must be a valid semantic version")
 	// ErrOrigin is the error that returns in case of an invalid origin.
 	ErrOrigin = validation.NewError("validation_is_origin", "must be a valid origin")
+	// ErrEnvVar is the error that returns in case of an invalid environment variable name.
+	ErrEnvVar = validation.NewError("validation_is_env_var", "must be a valid environment variable name")
+	// ErrMIMEType is the error that returns in case of an invalid MIME type.
+	ErrMIMEType = validation.NewError("validation_is_mime_type", "must be a valid MIME type")
 )
 
 var (
@@ -136,10 +143,10 @@ var (
 	Email = validation.NewStringRuleWithError(govalidator.IsExistingEmail, ErrEmail)
 	// EmailFormat validates if a string is an email or not. Note that it does NOT check if the MX record exists or not.
 	EmailFormat = validation.NewStringRuleWithError(govalidator.IsEmail, ErrEmail)
-	// URL validates if a string is a valid URL
-	URL = validation.NewStringRuleWithError(govalidator.IsURL, ErrURL)
-	// RequestURL validates if a string is a valid request URL
-	RequestURL = validation.NewStringRuleWithError(govalidator.IsRequestURL, ErrRequestURL)
+	// URL validates if a string is a valid URL. A port, if present, must be in 0-65535.
+	URL = validation.NewStringRuleWithError(isURL, ErrURL)
+	// RequestURL validates if a string is a valid request URL. A port, if present, must be in 0-65535.
+	RequestURL = validation.NewStringRuleWithError(isRequestURL, ErrRequestURL)
 	// RequestURI validates if a string is a valid request URI
 	RequestURI = validation.NewStringRuleWithError(govalidator.IsRequestURI, ErrRequestURI)
 	// Alpha validates if a string contains English letters only (a-zA-Z)
@@ -250,8 +257,27 @@ var (
 	SSN = validation.NewStringRuleWithError(govalidator.IsSSN, ErrSSN)
 	// Semver validates if a string is a valid semantic version
 	Semver = validation.NewStringRuleWithError(govalidator.IsSemver, ErrSemver)
-	// Origin validates if a string is valid origin
+	// Origin validates if a string is valid origin. A port, if present, must be in 0-65535.
 	Origin = validation.NewStringRuleWithError(isOrigin, ErrOrigin)
+	// EnvVar validates if a string is a valid POSIX environment variable name: ASCII letters, digits and
+	// underscores, not starting with a digit (e.g. "PATH", "_foo", "MY_VAR_1").
+	EnvVar = validation.NewStringRuleWithError(isEnvVar, ErrEnvVar)
+	// MIMEType validates if a string is a valid MIME type (media type), as used in a Content-Type header:
+	// type "/" subtype with optional parameters (e.g. "text/html", "application/vnd.api+json",
+	// "text/html; charset=utf-8"). Type and subtype follow the RFC 6838 naming rules, so the Accept
+	// wildcards "*/*" and "text/*" are rejected. Each ";" must introduce a name=value parameter with no
+	// whitespace around "=". It checks the syntax only, not whether the type is registered.
+	MIMEType = validation.NewStringRuleWithError(isMIMEType, ErrMIMEType)
+)
+
+// Building blocks of reMIMEType.
+const (
+	// mimeRestrictedName is an RFC 6838 §4.2 type or subtype name.
+	mimeRestrictedName = `[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}`
+	// mimeTchar is an RFC 9110 §5.6.2 token.
+	mimeTchar = "[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+	// mimeQuotedString is an RFC 9110 §5.6.4 quoted-string; non-ASCII stands for obs-text.
+	mimeQuotedString = `"(?:[^"\\\x00-\x08\x0a-\x1f\x7f]|\\[^\x00-\x08\x0a-\x1f\x7f])*"`
 )
 
 var (
@@ -263,13 +289,23 @@ var (
 	// Domain regex source: https://stackoverflow.com/a/7933253
 	// Slightly modified: Removed 255 max length validation since Go regex does not
 	// support lookarounds. More info: https://stackoverflow.com/a/38935027
-	reDomain = regexp.MustCompile(`^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{1,63}| xn--[a-z0-9]{1,59})$`)
+	reDomain = regexp.MustCompile(`^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{1,63}|(?i:xn--[a-z0-9]{1,59}))$`)
 	// Origin regex: scheme + host + optional port, no path. Labels must not start/end with hyphen.
 	reOrigin = regexp.MustCompile(`^https?://([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(:\d{1,5})?$`)
 	// reLatitude and reLongitude are the decimal-degree patterns of govalidator (IsLatitude, IsLongitude),
 	// which is.Latitude and is.Longitude used up to v4.4.1. Kept identical so string inputs validate as before.
 	reLatitude  = regexp.MustCompile(`^[-+]?([1-8]?\d(\.\d+)?|90(\.0+)?)$`)
 	reLongitude = regexp.MustCompile(`^[-+]?(180(\.0+)?|((1[0-7]\d)|([1-9]?\d))(\.\d+)?)$`)
+	// reEnvVar matches a POSIX "name" (XBD 3.235): underscores, digits and letters of the portable character set,
+	// not starting with a digit. This is what a shell accepts in NAME=value and $NAME.
+	// See https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/V1_chap03.html#tag_03_235
+	reEnvVar = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	// reMIMEType matches a media type with optional parameters:
+	//   type "/" subtype *( OWS ";" OWS token "=" ( token / quoted-string ) )
+	// Type and subtype are RFC 6838 restricted-names (no "*"); the parameter grammar is RFC 7231 §3.1.1.1
+	// and RFC 9110 §5.6.6, minus the empty parameter RFC 9110 allows, as RFC 2045 and RFC 7231 do.
+	reMIMEType = regexp.MustCompile(`^` + mimeRestrictedName + `/` + mimeRestrictedName +
+		`(?:[ \t]*;[ \t]*` + mimeTchar + `=(?:` + mimeTchar + `|` + mimeQuotedString + `))*$`)
 )
 
 func isISBN(value string) bool {
@@ -278,6 +314,42 @@ func isISBN(value string) bool {
 
 func isDigit(value string) bool {
 	return reDigit.MatchString(value)
+}
+
+// maxPort is the highest port number; a URL port is in 0-maxPort.
+const maxPort = 65535
+
+// isURL reports whether value is a URL whose port, if any, is in 0-maxPort.
+// govalidator.IsURL checks a port by its one to five digits only (URLPort is (:\d{1,5})),
+// so 65536 or 99999 would pass it.
+func isURL(value string) bool {
+	if !govalidator.IsURL(value) {
+		return false
+	}
+	if strings.Contains(value, ":") && !strings.Contains(value, "://") {
+		// as govalidator.IsURL does: a value without a scheme may carry a port
+		value = "http://" + value
+	}
+	return hasValidPort(value)
+}
+
+// isRequestURL reports whether value is a request URL whose port, if any, is in 0-maxPort.
+func isRequestURL(value string) bool {
+	return govalidator.IsRequestURL(value) && hasValidPort(value)
+}
+
+// hasValidPort reports whether the port of the URL value, if any, is in 0-maxPort.
+func hasValidPort(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		return true
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n <= maxPort
 }
 
 func isE164Number(value string) bool {
@@ -309,7 +381,7 @@ func isOrigin(value string) bool {
 	if len(value) > 255 {
 		return false
 	}
-	return reOrigin.MatchString(value)
+	return reOrigin.MatchString(value) && hasValidPort(value)
 }
 
 func isUUIDv7(value string) bool {
@@ -332,6 +404,22 @@ func isUUIDv7(value string) bool {
 	}
 
 	return true
+}
+
+func isEnvVar(value string) bool {
+	return reEnvVar.MatchString(value)
+}
+
+// isMIMEType reports whether value is a type/subtype media type with optional parameters.
+// reMIMEType checks the grammar, which mime.ParseMediaType is more lenient about: it accepts a bare
+// token such as "attachment", whitespace around "=", a trailing ";" and surrounding whitespace.
+// mime.ParseMediaType then rejects what a regular expression cannot see, such as a duplicate parameter.
+func isMIMEType(value string) bool {
+	if !reMIMEType.MatchString(value) {
+		return false
+	}
+	_, _, err := mime.ParseMediaType(value)
+	return err == nil
 }
 
 func isLatitude(value string) bool {
